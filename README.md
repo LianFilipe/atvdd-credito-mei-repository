@@ -2,7 +2,7 @@
 
 **Disciplina:** Big Data e Analytics
 **Instituição:** UCSAL
-**Integrantes:** Lian Santana, Tauan Gramacho e Joao Vitor Senhorinho
+**Integrantes:** Lian Santana, Tauan Gramacho e Vitor Senhorinho
 
 **Objetivo do projeto:** analisar a evolução do crédito concedido a Microempreendedores Individuais (MEI) nas unidades federativas do Brasil entre 2020 e 2025, relacionando volume de crédito, inadimplência e população.
 
@@ -18,6 +18,7 @@
 6. [Segurança das informações](#6-segurança-das-informações)
 7. [Execução](#7-execução)
 8. [Estrutura do repositório](#8-estrutura-do-repositório)
+9. [Dashboard](#9-dashboard)
 
 ---
 
@@ -38,6 +39,10 @@ Carga no PostgreSQL na nuvem (Aiven)   → scripts/carregar_postgres.py
 View analítica com indicadores         → vw_credito_mei_indicadores
         ↓
 Validação da carga                     → sql/consultas_validacao.sql (scripts/validar_banco.py)
+        ↓
+Indicadores sociais (IBGE sexo/idade)  → scripts/preparar_indicadores_sociais.py
+        ↓
+Dashboard (execução + análise)         → dashboard/
 ```
 
 ---
@@ -49,7 +54,7 @@ Validação da carga                     → sql/consultas_validacao.sql (script
 | Fonte | Conteúdo | Uso no projeto |
 |---|---|---|
 | **Banco Central do Brasil (BCB)** — [SCR.data, versão 2](https://dadosabertos.bcb.gov.br/pt_BR/dataset/scr_data) ([metodologia](https://www.bcb.gov.br/pda/desig/metodologia_versao2.pdf)) | Carteira de crédito do Sistema de Informações de Crédito, por UF, cliente, ocupação e modalidade | Carteira ativa, inadimplência, ativo problemático |
-| **IBGE** — [Projeções da População, revisão 2024](https://www.ibge.gov.br/estatisticas/sociais/populacao/9109-projecao-da-populacao.html) ([planilha usada](https://ftp.ibge.gov.br/Projecao_da_Populacao/Projecao_da_Populacao_2024/projecoes_2024_tab1_idade_simples.xlsx)) | População projetada por idade simples, sexo e UF | Denominador dos indicadores (crédito por habitante) |
+| **IBGE** — [Projeções da População, revisão 2024](https://www.ibge.gov.br/estatisticas/sociais/populacao/9109-projecao-da-populacao.html) ([planilha usada](https://ftp.ibge.gov.br/Projecao_da_Populacao/Projecao_da_Populacao_2024/projecoes_2024_tab1_idade_simples.xlsx)) | População projetada por idade simples, sexo e UF | Denominador dos indicadores (crédito por habitante) e indicadores sociais por sexo e faixa etária |
 
 **Filtros aplicados no SCR.data:** `cliente = PF`, `cnae_ocupacao = MEI` e `submodalidade = Microcrédito`, apenas no arquivo de **dezembro** de cada ano (`https://www.bcb.gov.br/pda/desig/scrdata_{ANO}.zip`).
 
@@ -222,6 +227,17 @@ As chaves estrangeiras usam `ON DELETE RESTRICT` (impede apagar uma UF ou regiã
 
 O script completo de criação está em [`sql/schema.sql`](sql/schema.sql).
 
+### Extensão: indicadores sociais
+
+Para relacionar o crédito com o perfil da população, o modelo ganhou mais uma tabela fato com o mesmo grão (UF × ano), definida em [`sql/schema_indicadores_sociais.sql`](sql/schema_indicadores_sociais.sql):
+
+| Objeto | Conteúdo |
+|---|---|
+| `fato_indicadores_sociais_uf_anual` (162 registros) | Contagens da população por sexo (`populacao_mulheres`, `populacao_homens`) e faixa etária (`populacao_0_14`, `populacao_15_64`, `populacao_65_mais`, `populacao_60_mais`), com PK `(codigo_uf, ano)` e FK para `dim_uf` |
+| `vw_credito_social` (view) | Junta a `vw_credito_mei_indicadores` com os indicadores: `pct_mulheres`, `pct_0_14`, `pct_60_mais`, `razao_dependencia` (dependentes por 100 pessoas de 15–64 anos) e `indice_envelhecimento` (pessoas 60+ por 100 de 0–14 anos) |
+
+A fonte é a mesma planilha do IBGE já usada na tabela fato; o script confere que a população total é **idêntica** à de `fato_credito_mei_anual` em todas as 162 UF/ano. O SCR.data não informa o sexo do tomador de crédito, por isso os indicadores descrevem a **população da UF**, não os clientes.
+
 ### Quantidade de dados armazenados
 
 | Objeto | Registros |
@@ -240,7 +256,7 @@ O script completo de criação está em [`sql/schema.sql`](sql/schema.sql).
 | Item | Valor |
 |---|---|
 | Plataforma | **Aiven** (banco de dados gerenciado) |
-| Serviço | PostgreSQL 18 |
+| Serviço | PostgreSQL 18.7 |
 | Projeto Aiven | `ucsal-bigdata2` |
 | Nome do serviço | `pg-1366b989` |
 | Provedor / região | DigitalOcean — Nova York (`do-nyc`) |
@@ -265,10 +281,11 @@ O recurso possui `prevent_destroy = true`, que impede a exclusão acidental do b
 
 ### Tecnologias empregadas
 
-- PostgreSQL 18.6
+- PostgreSQL 18.7
 - Terraform (provider `aiven/aiven` 4.x)
 - Python 3 (`openpyxl` para a planilha do IBGE, `psycopg` para o PostgreSQL, `python-dotenv` para ler o `.env`)
 - PowerShell (download das fontes e script de teste da pipeline)
+- Dashboard: servidor em Python (biblioteca padrão) e interface em React 18 + Chart.js, carregados por CDN (sem etapa de build)
 - Git / GitHub
 
 ---
@@ -367,6 +384,14 @@ python scripts\validar_banco.py
 
 Executa as consultas de [`sql/consultas_validacao.sql`](sql/consultas_validacao.sql): contagens por tabela, cobertura por ano, indicadores por região e contagens indisponíveis.
 
+**6. Indicadores sociais** (opcional, alimenta a aba de correlação do dashboard)
+
+```powershell
+python scripts\preparar_indicadores_sociais.py
+```
+
+Saída esperada: `fato_indicadores_sociais_uf_anual=162; vw_credito_social=162`.
+
 ### Teste completo em um comando
 
 Guia detalhado, com a saída esperada de cada etapa: [`docs/PASSO_A_PASSO.md`](docs/PASSO_A_PASSO.md).
@@ -390,6 +415,9 @@ O script verifica o Python, instala as dependências, lê o `.env`, executa trat
 ├── data/
 │   ├── bruta/                Fontes oficiais baixadas (não versionado, ~1 GB)
 │   └── tratada/              Base tratada (um CSV por tabela) e metadata.json
+├── dashboard/
+│   ├── server.py             Servidor local (executa os passos e entrega os dados)
+│   └── static/               Interface React (index.html + app.jsx)
 ├── docs/
 │   └── PASSO_A_PASSO.md      Guia para rodar e testar a pipeline
 ├── requirements.txt          Dependências Python
@@ -397,10 +425,12 @@ O script verifica o Python, instala as dependências, lê o `.env`, executa trat
 │   ├── baixar_fontes.ps1     Download das fontes do BCB e do IBGE
 │   ├── preparar_base.py      Tratamento: filtros, conversões e agregação
 │   ├── carregar_postgres.py  Criação do schema e carga idempotente
+│   ├── preparar_indicadores_sociais.py  Indicadores por sexo e idade (IBGE)
 │   ├── validar_banco.py      Executa as consultas de validação
 │   └── testar_pipeline.ps1   Teste ponta a ponta da pipeline
 ├── sql/
 │   ├── schema.sql            Criação de tabelas, chaves, índice e view
+│   ├── schema_indicadores_sociais.sql  Tabela e view de indicadores sociais
 │   └── consultas_validacao.sql  Consultas de conferência da carga
 └── infra/                    Terraform da infraestrutura na Aiven
     ├── versions.tf
@@ -411,3 +441,22 @@ O script verifica o Python, instala as dependências, lê o `.env`, executa trat
     ├── .terraform.lock.hcl   Versão fixada do provider
     └── terraform.tfvars.example
 ```
+
+---
+
+## 9. Dashboard
+
+Interface local para executar a pipeline e analisar os resultados.
+
+```powershell
+python dashboard\server.py
+```
+
+O navegador abre em `http://127.0.0.1:8050` (é preciso internet para carregar React e Chart.js por CDN). O servidor escuta apenas na própria máquina, lê as credenciais do `.env` e só executa os comandos fixos da pipeline.
+
+| Aba | Conteúdo |
+|---|---|
+| **Pipeline** | Um botão por passo (baixar, tratar, carregar, indicadores sociais, validar, Terraform), botão **Executar todos** e a saída dos scripts em tempo real |
+| **Análise do crédito** | Indicadores do ano, leitura automática dos resultados, evolução nacional, carteira × população por região, crédito por habitante e inadimplência por região, ranking das UFs |
+| **Indicadores sociais** | Dispersão entre um indicador social (% mulheres, % idosos, % jovens, dependência, envelhecimento) e o crédito ou a inadimplência, com correlação de Pearson e Spearman, matriz de correlação e perfil por região |
+

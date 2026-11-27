@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crédito MEI — Dashboard</title>
+  <style>
+    :root {
+      --bg: #f4f5f7; --card: #ffffff; --ink: #1d2433; --muted: #5d6676; --line: #e3e6eb;
+      --accent: #1f5fd6; --accent-soft: #e8effc; --ok: #1a7f4b; --ok-soft: #e4f4ea;
+      --err: #b42318; --err-soft: #fdecea; --run: #a15c00; --run-soft: #fff3df;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink);
+           font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+    header { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
+    .top { display: flex; align-items: center; gap: 16px; padding: 14px 0 0; flex-wrap: wrap; }
+    .top h1 { font-size: 18px; margin: 0; }
+    .top .sub { color: var(--muted); font-size: 13px; }
+    .badges { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+    .badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: #fafbfc; }
+    .badge.on { color: var(--ok); background: var(--ok-soft); border-color: #bfe3cd; }
+    .badge.off { color: var(--err); background: var(--err-soft); border-color: #f4c7c1; }
+    nav { display: flex; gap: 4px; margin-top: 10px; }
+    nav button { border: 0; background: none; padding: 10px 14px; font: inherit; color: var(--muted);
+                 cursor: pointer; border-bottom: 2px solid transparent; }
+    nav button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+    main { padding: 20px 0 48px; }
+    .grid { display: grid; gap: 14px; }
+    .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .g5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    @media (max-width: 960px) { .g2, .g3, .g5 { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+    .card h2 { font-size: 15px; margin: 0 0 4px; }
+    .card h3 { font-size: 14px; margin: 0 0 2px; }
+    .hint { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+    .section-title { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 22px 0 10px; }
+    button.btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+                 padding: 7px 14px; border-radius: 8px; cursor: pointer; }
+    button.btn:hover:not(:disabled) { border-color: #c5cbd5; background: #fafbfc; }
+    button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.btn.primary:hover:not(:disabled) { background: #1a51b8; }
+    button.btn:disabled { opacity: .5; cursor: not-allowed; }
+    .step { display: flex; flex-direction: column; gap: 8px; }
+    .step .head { display: flex; align-items: center; gap: 10px; }
+    .num { width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+           display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none; }
+    .step p { margin: 0; color: var(--muted); font-size: 13px; flex: 1; }
+    .step .foot { display: flex; align-items: center; gap: 8px; }
+    .pill { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #f0f2f5; color: var(--muted); }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); }
+    .pill.erro { background: var(--err-soft); color: var(--err); }
+    .pill.executando { background: var(--run-soft); color: var(--run); }
+    .pill.lento { background: #f3eefc; color: #6941c6; }
+    .runall { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+    .runall label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+    pre.console { background: #0f1420; color: #d7dde8; border-radius: 8px; padding: 12px 14px; margin: 0;
+                  height: 340px; overflow: auto; font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; }
+    .kpi .label { color: var(--muted); font-size: 12.5px; }
+    .kpi .value { font-size: 22px; font-weight: 700; margin-top: 2px; }
+    .kpi .delta { font-size: 12.5px; margin-top: 2px; color: var(--muted); }
+    .up { color: var(--ok) !important; } .down { color: var(--err) !important; }
+    .controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; }
+    .controls label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+    select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); min-width: 160px; }
+    ul.insights { margin: 0; padding-left: 18px; } ul.insights li { margin: 4px 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+    td.num-cell, th.num-cell { text-align: right; font-variant-numeric: tabular-nums; }
+    .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
+    .note { background: #fffaf0; border: 1px solid #f2e3c4; color: #6b4e16; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; }
+    .stat { font-size: 26px; font-weight: 700; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  </style>
+</head>
+<body>
+  <div id="root"><p style="padding:24px">Carregando dashboard...</p></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
+  <script type="text/babel" data-presets="react" src="app.jsx"></script>
+</body>
+</html>

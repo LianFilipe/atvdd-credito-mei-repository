@@ -168,3 +168,22 @@ git push
 3. Abrir o DBeaver e rodar `SELECT * FROM vw_credito_mei_indicadores WHERE uf = 'BA';`.
 4. Mostrar `infra\main.tf` e o resultado do `terraform plan`.
 5. Mostrar o `.gitignore` e o `.env.example` (segurança: nenhum segredo no repositório).
+
+---
+
+## Passo 6. Dashboard (interface para a apresentação)
+
+```cmd
+python dashboard\server.py
+```
+
+O terminal mostra `Dashboard rodando em http://127.0.0.1:8050` e o navegador abre sozinho.
+Deixe essa janela aberta enquanto usa o dashboard (`Ctrl+C` encerra).
+
+1. Aba **Pipeline**: clique em **Executar** no passo **Indicadores sociais** (só na primeira vez; baixa a planilha do IBGE se ela não estiver em `data\bruta`). Deve terminar com `fato_indicadores_sociais_uf_anual=162; vw_credito_social=162` e o selo **Indicadores sociais** fica verde.
+2. Clique em **▶ Executar todos os passos**: roda carregar → indicadores sociais → validar, com a saída aparecendo ao vivo.
+3. Aba **Análise do crédito**: escolha o ano; os cartões, a “Leitura rápida” e os gráficos mudam.
+4. Aba **Indicadores sociais**: escolha o indicador (eixo X) e a métrica (eixo Y). O quadro “Força da relação” mostra a correlação; marque “excluir o Nordeste” para ver se ela se mantém sem o efeito regional.
+
+Se a página ficar em “Carregando dashboard...”, falta internet (React e Chart.js vêm de CDN).
+Se aparecer “Não foi possível ler o banco”, confira o `PGPASSWORD` no `.env`.
