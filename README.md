@@ -457,6 +457,14 @@ O navegador abre em `http://127.0.0.1:8050` (é preciso internet para carregar R
 | Aba | Conteúdo |
 |---|---|
 | **Pipeline** | Um botão por passo (baixar, tratar, carregar, indicadores sociais, validar, Terraform), botão **Executar todos** e a saída dos scripts em tempo real |
-| **Análise do crédito** | Indicadores do ano, leitura automática dos resultados, evolução nacional, carteira × população por região, crédito por habitante e inadimplência por região, ranking das UFs |
+| **Análise do crédito** | Indicadores do ano, leitura rápida dos resultados (automática ou por IA), evolução nacional, carteira × população por região, crédito por habitante e inadimplência por região, ranking das UFs |
 | **Indicadores sociais** | Dispersão entre um indicador social (% mulheres, % idosos, % jovens, dependência, envelhecimento) e o crédito ou a inadimplência, com correlação de Pearson e Spearman, matriz de correlação e perfil por região |
+
+### Leitura rápida por IA (opcional)
+
+Na aba **Análise do crédito**, o botão **✨ Analisar com IA** envia um **resumo agregado** do ano escolhido (série nacional, regiões, UFs extremas e correlações sociais; nenhum dado pessoal) para um modelo de linguagem, que devolve a leitura em tópicos. O botão **Ver leitura automática** volta para o texto calculado por regras fixas, que também é usado sempre que a IA não estiver configurada ou falhar.
+
+- A chamada é feita pelo `server.py` (a chave nunca vai para o navegador) a qualquer API compatível com o formato OpenAI (`/chat/completions`).
+- Configuração no `.env`: `AI_API_KEY`, `AI_BASE_URL` e `AI_MODEL`. Padrão: **Groq** com `openai/gpt-oss-120b` (plano gratuito). Alternativa: **OpenRouter** com `deepseek/deepseek-v4-flash:free`.
+- O prompt instrui o modelo a usar só os números enviados e a lembrar que correlação não é causalidade; mesmo assim, o texto deve ser conferido com os gráficos.
 

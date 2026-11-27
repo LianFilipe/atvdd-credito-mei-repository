@@ -207,10 +207,35 @@ function AnaliseTab({ credito }) {
   return <AnaliseConteudo credito={credito} />;
 }
 
+// Texto da IA: uma linha por tópico, com **negrito** simples
+function TextoIA({ texto }) {
+  const linhas = texto.split("\n").map((l) => l.replace(/^\s*([-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+  return (
+    <ul className="insights">
+      {linhas.map((l, i) => <li key={i}>{l.split(/\*\*(.+?)\*\*/g).map((parte, j) => (j % 2 ? <b key={j}>{parte}</b> : parte))}</li>)}
+    </ul>
+  );
+}
+
 function AnaliseConteudo({ credito }) {
   const anos = useMemo(() => [...new Set(credito.map((l) => l.ano))].sort(), [credito]);
   const [ano, setAno] = useState(null);
   const anoSel = ano || anos[anos.length - 1];
+  const [modo, setModo] = useState("auto");          // "auto" = regras fixas | "ia" = texto da IA
+  const [ia, setIa] = useState({ carregando: false, texto: "", erro: "", modelo: "" });
+  useEffect(() => { setModo("auto"); setIa({ carregando: false, texto: "", erro: "", modelo: "" }); }, [anoSel]);
+
+  const pedirIA = async () => {
+    setModo("ia");
+    setIa({ carregando: true, texto: "", erro: "", modelo: "" });
+    try {
+      const r = await api("/api/ia/leitura", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ano: anoSel }) });
+      setIa({ carregando: false, texto: r.texto, erro: "", modelo: `${r.modelo} via ${r.provedor}` });
+    } catch (e) {
+      setModo("auto");
+      setIa({ carregando: false, texto: "", erro: e.message, modelo: "" });
+    }
+  };
 
   const nacional = useMemo(() => agregar(credito, (l) => l.ano).sort((a, b) => a.chave - b.chave), [credito]);
   const porRegiao = useMemo(() => agregar(credito, (l) => `${l.ano}|${l.regiao}`), [credito]);
@@ -285,13 +310,25 @@ function AnaliseConteudo({ credito }) {
       </div>
 
       <div className="card" style={{ marginTop: 14 }}>
-        <h2>Leitura rápida</h2>
-        <ul className="insights">
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+          <h2 style={{ margin: 0 }}>Leitura rápida {modo === "ia" ? "(IA)" : "(automática)"}</h2>
+          <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+            {modo === "ia" && <button className="btn" onClick={() => setModo("auto")}>Ver leitura automática</button>}
+            <button className="btn primary" disabled={ia.carregando} onClick={pedirIA}>{ia.carregando ? "Analisando..." : "✨ Analisar com IA"}</button>
+          </span>
+        </div>
+        {ia.erro && <p className="hint down">IA indisponível: {ia.erro} Mostrando a leitura automática.</p>}
+        {modo === "ia" && ia.carregando && <p className="hint">Enviando o resumo dos dados de {anoSel} para a IA...</p>}
+        {modo === "ia" && ia.texto && (<>
+          <TextoIA texto={ia.texto} />
+          <p className="hint" style={{ margin: "8px 0 0" }}>Gerado por {ia.modelo} a partir de dados agregados do banco. Confira os números com os gráficos abaixo.</p>
+        </>)}
+        {modo === "auto" && <ul className="insights">
           <li>A carteira de microcrédito para MEI {variacao >= 0 ? "cresceu" : "caiu"} <b>{fmtPct(Math.abs(variacao))}</b> entre {primeiro.chave} e {anoSel} ({fmtMi(primeiro.carteira)} → {fmtMi(atual.carteira)}).</li>
           <li>Em {anoSel}, o Nordeste concentra <b>{fmtPct((100 * ne.carteira) / atual.carteira, 0)}</b> da carteira tendo {fmtPct((100 * ne.pop) / atual.pop, 0)} da população: o microcrédito é fortemente regionalizado.</li>
           <li>O pico de inadimplência da série foi em <b>{picoTaxa.chave}</b> ({fmtPct(picoTaxa.taxa, 2)} da carteira).</li>
           <li>Em {anoSel}, a maior taxa de inadimplência é de <b>{porTaxa[0].nome_uf}</b> ({fmtPct(num(porTaxa[0].taxa_inadimplencia_percentual), 2)}) e a menor, de <b>{porTaxa[porTaxa.length - 1].nome_uf}</b> ({fmtPct(num(porTaxa[porTaxa.length - 1].taxa_inadimplencia_percentual), 2)}).</li>
-        </ul>
+        </ul>}
       </div>
 
       <div className="grid g2" style={{ marginTop: 14 }}>
@@ -481,6 +518,7 @@ function App() {
                 {badge(status.social, "Indicadores sociais")}
                 {badge(status.terraform, "Terraform")}
                 {badge(status.token, "Token Aiven")}
+                {badge(status.ia, "IA")}
               </div>
             )}
           </div>

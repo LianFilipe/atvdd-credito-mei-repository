@@ -2,6 +2,7 @@
 .env
 *.env
 !.env.example
+infra/terraform.tfvars
 
 # --- Terraform ---
 # O state guarda a senha do banco em texto puro: nunca versionar

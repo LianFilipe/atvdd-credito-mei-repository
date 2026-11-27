@@ -187,3 +187,26 @@ Deixe essa janela aberta enquanto usa o dashboard (`Ctrl+C` encerra).
 
 Se a página ficar em “Carregando dashboard...”, falta internet (React e Chart.js vêm de CDN).
 Se aparecer “Não foi possível ler o banco”, confira o `PGPASSWORD` no `.env`.
+
+---
+
+## Passo 7. Leitura rápida por IA (opcional)
+
+1. Crie uma chave gratuita do Groq em https://console.groq.com/keys (sem cartão).
+2. No `.env`, preencha (sem aspas):
+   ```
+   AI_API_KEY=SUA_CHAVE_GROQ
+   AI_BASE_URL=https://api.groq.com/openai/v1
+   AI_MODEL=openai/gpt-oss-120b
+   ```
+   Para usar DeepSeek grátis via OpenRouter, troque por uma chave de https://openrouter.ai/keys e:
+   ```
+   AI_BASE_URL=https://openrouter.ai/api/v1
+   AI_MODEL=deepseek/deepseek-v4-flash:free
+   ```
+3. No dashboard, o selo **IA** fica verde. Na aba **Análise do crédito**, clique em **✨ Analisar com IA**.
+   Em poucos segundos aparece “Leitura rápida (IA)”; **Ver leitura automática** volta ao texto padrão.
+
+Se aparecer “IA indisponível: ...”, a mensagem diz o motivo (chave inválida, limite gratuito atingido,
+modelo indisponível) e o dashboard continua com a leitura automática. Não precisa reiniciar o servidor
+depois de editar o `.env`.

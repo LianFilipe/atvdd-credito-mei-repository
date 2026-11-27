@@ -11,6 +11,8 @@ comandos fixos da lista STEPS abaixo.
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
 import os
 import shutil
 import subprocess
@@ -196,6 +198,121 @@ def json_default(value):
 
 
 # ---------------------------------------------------------------------
+# Leitura por IA (API compatível com OpenAI: Groq, OpenRouter/DeepSeek...)
+# ---------------------------------------------------------------------
+AI_PROMPT = (
+    "Você é analista de dados de crédito. Escreva em português do Brasil uma leitura rápida, "
+    "com 5 a 7 tópicos curtos (cada um começando com '- '), sobre os dados agregados abaixo: "
+    "microcrédito a MEI (pessoa física) por UF, saldo da carteira em 31/12, fonte BCB SCR.data, "
+    "e população do IBGE. Regras: use SOMENTE os números fornecidos, sem inventar dados; "
+    "cite valores concretos; destaque padrões regionais, evolução no tempo e inadimplência; "
+    "se houver correlações com indicadores sociais, interprete-as lembrando que correlação não é "
+    "causalidade e que n = 27 UFs; termine com um tópico de limitação ou cuidado na interpretação. "
+    "Não use títulos nem tabelas."
+)
+
+
+def _pearson(xs, ys):
+    n = len(xs)
+    if n < 3:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    sxx = sum((x - mx) ** 2 for x in xs)
+    syy = sum((y - my) ** 2 for y in ys)
+    return round(sxy / (sxx * syy) ** 0.5, 2) if sxx and syy else None
+
+
+def resumo_para_ia(ano: int) -> dict:
+    """Resume os dados do banco (agregados, sem dados pessoais) para enviar à IA."""
+    linhas = query("SELECT uf, regiao, ano, carteira_ativa, carteira_inadimplencia, populacao_ibge, "
+                   "credito_por_habitante, taxa_inadimplencia_percentual FROM vw_credito_mei_indicadores")
+    for l in linhas:
+        for k in ("carteira_ativa", "carteira_inadimplencia", "credito_por_habitante", "taxa_inadimplencia_percentual"):
+            l[k] = float(l[k] or 0)
+        l["ano"], l["populacao_ibge"] = int(l["ano"]), int(l["populacao_ibge"])
+    anos = sorted({l["ano"] for l in linhas})
+    if ano not in anos:
+        ano = anos[-1]
+
+    def agrega(ls):
+        cart = sum(l["carteira_ativa"] for l in ls)
+        inad = sum(l["carteira_inadimplencia"] for l in ls)
+        pop = sum(l["populacao_ibge"] for l in ls)
+        return cart, inad, pop
+
+    nacional = []
+    for a in anos:
+        cart, inad, _ = agrega([l for l in linhas if l["ano"] == a])
+        nacional.append({"ano": a, "carteira_R$_milhoes": round(cart / 1e6, 1), "inadimplencia_%": round(100 * inad / cart, 2)})
+    doano = [l for l in linhas if l["ano"] == ano]
+    cart_br, _, pop_br = agrega(doano)
+    regioes = []
+    for r in ("Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"):
+        cart, inad, pop = agrega([l for l in doano if l["regiao"] == r])
+        regioes.append({"regiao": r, "%_da_carteira": round(100 * cart / cart_br, 1), "%_da_populacao": round(100 * pop / pop_br, 1),
+                        "credito_por_habitante_R$": round(cart / pop, 2), "inadimplencia_%": round(100 * inad / cart, 2) if cart else None})
+    por_hab = sorted(doano, key=lambda l: l["credito_por_habitante"], reverse=True)
+    por_taxa = sorted(doano, key=lambda l: l["taxa_inadimplencia_percentual"], reverse=True)
+    base = {l["uf"]: l["carteira_ativa"] for l in linhas if l["ano"] == anos[0]}
+    variacao = sorted(((l["uf"], round(100 * (l["carteira_ativa"] / base[l["uf"]] - 1), 1)) for l in doano if base.get(l["uf"])),
+                      key=lambda x: x[1], reverse=True)
+    resumo = {
+        "ano_de_referencia": ano,
+        "serie_nacional": nacional,
+        "regioes_no_ano": regioes,
+        "maior_credito_por_habitante": [(l["uf"], round(l["credito_por_habitante"], 2)) for l in por_hab[:5]],
+        "menor_credito_por_habitante": [(l["uf"], round(l["credito_por_habitante"], 2)) for l in por_hab[-3:]],
+        "maior_inadimplencia_%": [(l["uf"], round(l["taxa_inadimplencia_percentual"], 2)) for l in por_taxa[:3]],
+        "menor_inadimplencia_%": [(l["uf"], round(l["taxa_inadimplencia_percentual"], 2)) for l in por_taxa[-3:]],
+        f"variacao_carteira_%_{anos[0]}_a_{ano}": {"maiores": variacao[:3], "menores": variacao[-3:]},
+    }
+    if table_exists("vw_credito_social"):
+        social = [l for l in query(f"SELECT * FROM vw_credito_social WHERE ano = {int(ano)}")]
+        indicadores = ("pct_mulheres", "pct_60_mais", "pct_0_14", "razao_dependencia", "indice_envelhecimento")
+        resumo["correlacao_pearson_entre_UFs"] = {
+            ind: {m: _pearson([float(l[ind]) for l in social], [float(l[m]) for l in social])
+                  for m in ("credito_por_habitante", "taxa_inadimplencia_percentual")}
+            for ind in indicadores
+        }
+    return resumo
+
+
+def leitura_ia(ano: int) -> dict:
+    chave = os.getenv("AI_API_KEY", "").strip()
+    if not chave:
+        raise ValueError("Configure AI_API_KEY no arquivo .env (veja .env.example).")
+    base_url = os.getenv("AI_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
+    modelo = os.getenv("AI_MODEL", "openai/gpt-oss-120b")
+    resumo = resumo_para_ia(ano)
+    corpo = {
+        "model": modelo,
+        "temperature": 0.3,
+        "messages": [
+            {"role": "system", "content": AI_PROMPT},
+            {"role": "user", "content": json.dumps(resumo, ensure_ascii=False)},
+        ],
+    }
+    pedido = urllib.request.Request(
+        f"{base_url}/chat/completions", data=json.dumps(corpo).encode("utf-8"), method="POST",
+        headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json",
+                 "User-Agent": "credito-mei-dashboard", "X-Title": "Credito MEI Dashboard"},
+    )
+    try:
+        with urllib.request.urlopen(pedido, timeout=90) as resposta:
+            dados = json.loads(resposta.read().decode("utf-8"))
+    except urllib.error.HTTPError as erro:
+        detalhe = erro.read().decode("utf-8", "replace")[:300]
+        raise ValueError(f"A API de IA respondeu {erro.code}: {detalhe}") from None
+    except urllib.error.URLError as erro:
+        raise ValueError(f"Não foi possível acessar a API de IA: {erro.reason}") from None
+    texto = (dados.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    if not texto.strip():
+        raise ValueError("A API de IA não retornou texto.")
+    return {"texto": texto.strip(), "modelo": modelo, "provedor": base_url.split("/")[2], "ano": resumo["ano_de_referencia"]}
+
+
+# ---------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".jsx": "text/babel; charset=utf-8",
@@ -229,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(job) if job else self.send_json({"erro": "job não encontrado"}, 404)
             if path == "/api/status":
                 carregar_env()
-                status = {"banco": False, "social": False, "terraform": bool(shutil.which("terraform")),
+                status = {"ia": bool(os.getenv("AI_API_KEY", "").strip()), "banco": False, "social": False, "terraform": bool(shutil.which("terraform")),
                           "token": bool(os.getenv("TF_VAR_aiven_api_token")), "host": os.getenv("PGHOST", "")}
                 try:
                     status["banco"] = table_exists("vw_credito_mei_indicadores")
@@ -269,6 +386,12 @@ class Handler(BaseHTTPRequestHandler):
                 if step_id not in STEP_BY_ID:
                     return self.send_json({"erro": "passo desconhecido"}, 404)
                 return self.send_json(start_job([step_id]))
+            if path == "/api/ia/leitura":
+                carregar_env()
+                try:
+                    return self.send_json(leitura_ia(int(self.read_json().get("ano") or 0)))
+                except ValueError as error:
+                    return self.send_json({"erro": str(error)}, 400)
             if path == "/api/executar-todos":
                 options = self.read_json()
                 ids = [s["id"] for s in STEPS
@@ -278,6 +401,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"erro": "não encontrado"}, 404)
         except RuntimeError as error:
             self.send_json({"erro": str(error)}, 409)
+        except Exception as error:
+            self.send_json({"erro": str(error).splitlines()[0] if str(error) else repr(error)}, 500)
 
 
 def main() -> None:
