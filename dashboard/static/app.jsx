@@ -314,7 +314,7 @@ function AnaliseConteudo({ credito }) {
           <h2 style={{ margin: 0 }}>Leitura rápida {modo === "ia" ? "(IA)" : "(automática)"}</h2>
           <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
             {modo === "ia" && <button className="btn" onClick={() => setModo("auto")}>Ver leitura automática</button>}
-            <button className="btn primary" disabled={ia.carregando} onClick={pedirIA}>{ia.carregando ? "Analisando..." : "✨ Analisar com IA"}</button>
+            <button className="btn primary" disabled={ia.carregando} onClick={pedirIA}>{ia.carregando ? "Analisando..." : "Analisar com IA"}</button>
           </span>
         </div>
         {ia.erro && <p className="hint down">IA indisponível: {ia.erro} Mostrando a leitura automática.</p>}

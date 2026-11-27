@@ -462,7 +462,7 @@ O navegador abre em `http://127.0.0.1:8050` (é preciso internet para carregar R
 
 ### Leitura rápida por IA (opcional)
 
-Na aba **Análise do crédito**, o botão **✨ Analisar com IA** envia um **resumo agregado** do ano escolhido (série nacional, regiões, UFs extremas e correlações sociais; nenhum dado pessoal) para um modelo de linguagem, que devolve a leitura em tópicos. O botão **Ver leitura automática** volta para o texto calculado por regras fixas, que também é usado sempre que a IA não estiver configurada ou falhar.
+Na aba **Análise do crédito**, o botão **Analisar com IA** envia um **resumo agregado** do ano escolhido (série nacional, regiões, UFs extremas e correlações sociais; nenhum dado pessoal) para um modelo de linguagem, que devolve a leitura em tópicos. O botão **Ver leitura automática** volta para o texto calculado por regras fixas, que também é usado sempre que a IA não estiver configurada ou falhar.
 
 - A chamada é feita pelo `server.py` (a chave nunca vai para o navegador) a qualquer API compatível com o formato OpenAI (`/chat/completions`).
 - Configuração no `.env`: `AI_API_KEY`, `AI_BASE_URL` e `AI_MODEL`. Padrão: **Groq** com `openai/gpt-oss-120b` (plano gratuito). Alternativa: **OpenRouter** com `deepseek/deepseek-v4-flash:free`.

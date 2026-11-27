@@ -204,7 +204,7 @@ Se aparecer “Não foi possível ler o banco”, confira o `PGPASSWORD` no `.en
    AI_BASE_URL=https://openrouter.ai/api/v1
    AI_MODEL=deepseek/deepseek-v4-flash:free
    ```
-3. No dashboard, o selo **IA** fica verde. Na aba **Análise do crédito**, clique em **✨ Analisar com IA**.
+3. No dashboard, o selo **IA** fica verde. Na aba **Análise do crédito**, clique em **Analisar com IA**.
    Em poucos segundos aparece “Leitura rápida (IA)”; **Ver leitura automática** volta ao texto padrão.
 
 Se aparecer “IA indisponível: ...”, a mensagem diz o motivo (chave inválida, limite gratuito atingido,
