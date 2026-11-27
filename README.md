@@ -1,12 +1,10 @@
 # Crédito MEI por UF — Big Data e Analytics
 
-
-
 **Disciplina:** Big Data e Analytics
 **Instituição:** UCSAL
-**Integrantes:** Lian Santana, Tauan Gramacho e Vitor Senhorinho
+**Integrantes:** Lian Santana, Tauan Gramacho e Joao Vitor Senhorinho
 
-**Objetivo do projeto:** analisar a evolução do crédito concedido a Microempreendedores Individuais (MEI) nas unidades federativas do Brasil entre 2020 e 2025, relacionando volume de crédito, inadimplência e população._
+**Objetivo do projeto:** analisar a evolução do crédito concedido a Microempreendedores Individuais (MEI) nas unidades federativas do Brasil entre 2020 e 2025, relacionando volume de crédito, inadimplência e população.
 
 ---
 
@@ -28,13 +26,18 @@
 ```
 Dados públicos (BCB + IBGE)
         ↓
-Tratamento e agregação (ETL)          → etl/
+Download das fontes oficiais           → scripts/baixar_fontes.ps1
+        ↓
+Tratamento e agregação (ETL)           → scripts/preparar_base.py
         ↓
 Modelagem dimensional (esquema estrela) → sql/schema.sql
         ↓
-Carga no PostgreSQL na nuvem (Aiven)   → provisionado em infra/ (Terraform)
+Carga no PostgreSQL na nuvem (Aiven)   → scripts/carregar_postgres.py
+                                         (infra descrita em infra/ com Terraform)
         ↓
 View analítica com indicadores         → vw_credito_mei_indicadores
+        ↓
+Validação da carga                     → sql/consultas_validacao.sql (scripts/validar_banco.py)
 ```
 
 ---
@@ -45,29 +48,47 @@ View analítica com indicadores         → vw_credito_mei_indicadores
 
 | Fonte | Conteúdo | Uso no projeto |
 |---|---|---|
-| **Banco Central do Brasil (BCB)**: nome exato da base e link_ | Operações de crédito a MEI por UF | Carteira ativa, inadimplência, ativo problemático |
-| **IBGE** estimativas populacionais | População residente por UF | Normalização dos indicadores (crédito por habitante) |
+| **Banco Central do Brasil (BCB)** — [SCR.data, versão 2](https://dadosabertos.bcb.gov.br/pt_BR/dataset/scr_data) ([metodologia](https://www.bcb.gov.br/pda/desig/metodologia_versao2.pdf)) | Carteira de crédito do Sistema de Informações de Crédito, por UF, cliente, ocupação e modalidade | Carteira ativa, inadimplência, ativo problemático |
+| **IBGE** — [Projeções da População, revisão 2024](https://www.ibge.gov.br/estatisticas/sociais/populacao/9109-projecao-da-populacao.html) ([planilha usada](https://ftp.ibge.gov.br/Projecao_da_Populacao/Projecao_da_Populacao_2024/projecoes_2024_tab1_idade_simples.xlsx)) | População projetada por idade simples, sexo e UF | Denominador dos indicadores (crédito por habitante) |
+
+**Filtros aplicados no SCR.data:** `cliente = PF`, `cnae_ocupacao = MEI` e `submodalidade = Microcrédito`, apenas no arquivo de **dezembro** de cada ano (`https://www.bcb.gov.br/pda/desig/scrdata_{ANO}.zip`).
+
+**Unidade dos valores:** reais (R$). A população é a soma das idades para `sexo = Ambos`, por UF e ano.
+
+A identificação exata das fontes (URLs e hash SHA-256 de cada arquivo baixado) está registrada em [`data/tratada/metadata.json`](data/tratada/metadata.json).
 
 
 ### Recorte utilizado
 
-- **Período:** 2020 a 2025 (5 anos)
+- **Período:** 2020 a 2025 (6 anos)
 - **Abrangência:** 27 unidades federativas
 - **Granularidade final:** 1 registro por UF por ano
-- **Data-base:** 31 de dezembro de cada ano
+- **Data-base:** 31 de dezembro de cada ano (a carteira é um estoque: usa-se a fotografia de fim de ano, sem somar meses). A população do IBGE tem referência em 1º de julho; a diferença é assumida e documentada nos metadados.
 
 ### Características relevantes da base
 
-- A base original do BCB é composta por microdados de grande volume; a versão final ocupa **cerca de 8 MB** no banco, muito abaixo do limite de 1 GB do plano gratuito da Aiven.
+- A base original do BCB é composta por microdados de grande volume; a versão final ocupa **cerca de 8 MB** no banco, muito abaixo do limite de 1 GB definido como premissa na AI 2.
 - **Todos os 162 registros possuem dados do BCB** (nenhuma UF/ano sem informação).
-- **O número de operações está indisponível em 100% dos registros.** A coluna foi mantida, com uma flag explicando a ausência, para preservar a estrutura da fonte e deixar explícito que o dado falta na origem e não foi perdido no tratamento.
-- Há forte concentração da carteira na Região Nordeste (cerca de 74% do total no período).
+- **O número de operações está indisponível em 100% dos registros.** No SCR.data, quantidades pequenas são publicadas com um código negativo de indisponibilidade (sigilo). Como em cada soma estadual há pelo menos uma linha com esse código, não é possível obter o total exato; o script não converte o código em quantidade nem o soma como número negativo. A coluna foi mantida, com uma flag explicando a ausência, para preservar a estrutura da fonte e deixar explícito que o dado falta na origem e não foi perdido no tratamento.
+- Há forte concentração da carteira na Região Nordeste (cerca de 74% do total no período). O recorte é especificamente a submodalidade **Microcrédito**, modalidade historicamente concentrada no Nordeste por programas de microcrédito produtivo orientado de bancos públicos regionais.
+- **Limites de interpretação:** a carteira é saldo em 31/12, não número de MEIs atendidos nem contratos novos no ano; o crédito por habitante usa a população total da UF, não o total de MEIs.
 
 ---
 
 ## 3. Tratamento realizado
 
-#TODO; @TauanGramacho
+O tratamento é feito em Python pelo script [`scripts/preparar_base.py`](scripts/preparar_base.py), que lê os arquivos baixados em `data/bruta/` e grava os CSVs finais em `data/tratada/`. Os arquivos brutos (cerca de 1 GB) **não são versionados**: são baixados por [`scripts/baixar_fontes.ps1`](scripts/baixar_fontes.ps1).
+
+Etapas do script:
+
+1. Abre cada `scrdata_{ANO}.zip` e lê **somente** o CSV de dezembro (`scrdata_{ANO}12.csv`), em streaming, sem descompactar o arquivo inteiro.
+2. Confere se todas as colunas esperadas existem; se faltar alguma, a execução para com erro.
+3. Filtra `cliente = PF`, ocupação `MEI` e submodalidade `Microcrédito` (comparação sem acento e sem diferenciar maiúsculas).
+4. Converte valores monetários com vírgula decimal (`1.000,50`) para decimal exato (`1000.50`).
+5. Converte contagens negativas ou vazias de operações em nulo e marca a flag de indisponibilidade.
+6. Agrega por UF e ano, somando os valores monetários.
+7. Lê a planilha do IBGE e soma as idades para `sexo = Ambos`, por UF e ano; valida que existem 27 × 6 combinações e nenhuma população não positiva.
+8. Gera `dim_regiao.csv`, `dim_uf.csv`, `fato_credito_mei_anual.csv` e `metadata.json` (com hash SHA-256 das fontes, filtros, contagens e decisões).
 
 ### Principais problemas identificados
 
@@ -81,15 +102,18 @@ View analítica com indicadores         → vw_credito_mei_indicadores
 | Decisão | Transformação | Justificativa |
 |---|---|---|
 | **Agregação prévia** | Microdados resumidos para 1 linha por UF por ano | Reduz o volume a 162 registros (~8 MB) e atende à granularidade necessária para a análise |
-| **Recorte temporal** | Apenas 2020–2025 |
+| **Recorte temporal** | Apenas 2020–2025, arquivo de dezembro | Seis anos completos e comparáveis do SCR.data v2; usar um único mês por ano evita somar estoques mensais e reduz o volume processado |
 | **Data-base anual** | Padronizada como 31/12 de cada ano | Representa a posição da carteira no fechamento do ano |
 | **Chave por código IBGE** | UFs identificadas pelo código IBGE (ex.: 29 = BA) | Permite o cruzamento direto entre BCB e IBGE sem depender de nomes |
 | **Tipagem monetária** | Valores convertidos para `numeric(20,2)` | Decimal exato, sem erros de arredondamento de ponto flutuante |
 | **Tratamento de ausentes** | `numero_operacoes` mantido como nulo + flag `numero_operacoes_indisponivel` | Não inventar nem descartar dados; deixar a ausência explícita |
+| **Filtro PF + MEI + Microcrédito** | Só linhas desse recorte são agregadas | Foca o objetivo do projeto (crédito ao MEI) e reduz drasticamente o volume |
+| **Ausência de linha do BCB** | UF/ano sem dado ficaria com `tem_dado_bcb = false` e valores nulos | Ausência não é convertida em zero (no recorte atual, nenhuma UF/ano ficou sem dado) |
 | **Validações no banco** | Restrições `CHECK` (ver seção 4) | Garantem a qualidade dos dados mesmo em cargas futuras |
 
-### Versões tratada
+### Versões da base
 
+- **Versão original:** arquivos oficiais do BCB e do IBGE baixados para `data/bruta/` por `scripts/baixar_fontes.ps1` (não versionados pelo tamanho, ~1 GB). URLs e hashes em `data/tratada/metadata.json`.
 - **Versão tratada:** `data/tratada/` (um CSV por tabela, idêntico ao conteúdo carregado no banco)
 
 ---
@@ -220,7 +244,7 @@ O script completo de criação está em [`sql/schema.sql`](sql/schema.sql).
 | Projeto Aiven | `ucsal-bigdata2` |
 | Nome do serviço | `pg-1366b989` |
 | Provedor / região | DigitalOcean — Nova York (`do-nyc`) |
-| Plano | Free Tier (1 nó, limite de 1 GB) |
+| Plano | Developer tier (1 nó, 1 CPU, 1 GB de RAM, 8 GB de armazenamento) |
 
 ### Infraestrutura como código (Terraform)
 
@@ -235,15 +259,16 @@ A infraestrutura está descrita na pasta [`infra/`](infra/):
 | `outputs.tf` | Host, porta e usuário (sem a senha) |
 | `terraform.tfvars.example` | Modelo de arquivo de variáveis, sem valores reais |
 
-O serviço foi criado inicialmente pelo console da Aiven. Para que ele passasse a ser gerenciado como código **sem ser recriado e sem perda dos dados**, foi usado o bloco `import` do Terraform, que associa o recurso existente ao código. Após o import, `terraform plan` retorna **"No changes"**, comprovando que o código representa fielmente a infraestrutura real.
+O serviço foi criado inicialmente pelo console da Aiven. Para que ele passasse a ser gerenciado como código **sem ser recriado e sem perda dos dados**, foi usado o bloco `import` do Terraform, que associa o recurso existente ao código. Após o import, `terraform plan` deve retornar **"No changes"**, comprovando que o código representa fielmente a infraestrutura real.
 
 O recurso possui `prevent_destroy = true`, que impede a exclusão acidental do banco por um `terraform destroy`.
 
 ### Tecnologias empregadas
 
-- PostgreSQL 18
+- PostgreSQL 18.6
 - Terraform (provider `aiven/aiven` 4.x)
-- linguagem/ferramentas do ETL: Python, pandas
+- Python 3 (`openpyxl` para a planilha do IBGE, `psycopg` para o PostgreSQL, `python-dotenv` para ler o `.env`)
+- PowerShell (download das fontes e script de teste da pipeline)
 - Git / GitHub
 
 ---
@@ -255,7 +280,7 @@ Nenhuma credencial (senha do banco, token da API da Aiven) está versionada nest
 | Segredo | Onde fica | Como é usado |
 |---|---|---|
 | Token da API da Aiven | Variável de ambiente `TF_VAR_aiven_api_token` | Lido pelo Terraform em `providers.tf` |
-| Senha do banco | Variável de ambiente `PGPASSWORD` (arquivo `.env` local) | Lida pelo ETL e por clientes SQL |
+| Senha do banco | Variável `PGPASSWORD` (ou `DATABASE_URL`) no arquivo `.env` local | Lida pelos scripts de carga e validação via `python-dotenv` |
 
 Medidas complementares:
 
@@ -264,7 +289,8 @@ Medidas complementares:
 - O token é marcado como `sensitive` no Terraform, para não aparecer nos logs.
 - Os outputs do Terraform expõem apenas host, porta e usuário, nunca a senha.
 - A conexão com o banco exige **SSL** (`sslmode=require`).
-- **Rotação de credenciais:** a senha do banco foi trocada após o compartilhamento durante o desenvolvimento. _(confirmar após realizar a troca)_
+- **Rotação de credenciais:** tokens e senhas que circularam durante o desenvolvimento são revogados ou trocados no console da Aiven.
+- Os scripts nunca imprimem a senha; o script de teste mostra apenas se as variáveis estão definidas.
 
 ---
 
@@ -275,7 +301,8 @@ Medidas complementares:
 - [Git](https://git-scm.com/)
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.6 ou superior
 - Cliente PostgreSQL (DBeaver, pgAdmin ou `psql`)
-- dependências do ETL: Python 3.x e `requirements.txt`
+- Python 3.10 ou superior e as bibliotecas de [`requirements.txt`](requirements.txt)
+- PowerShell (já vem no Windows)
 - Conta na Aiven com acesso ao projeto `ucsal-bigdata2` e um token de API
 
 ### Configuração das credenciais
@@ -311,13 +338,45 @@ terraform apply     # associa o banco existente ao código
 terraform plan      # deve retornar "No changes"
 ```
 
-**2. Estrutura do banco**
+**2. Download das fontes** (opcional, ~1 GB; só necessário para refazer o tratamento)
 
-```bash
-psql -f sql/schema.sql
+```powershell
+.\scripts\baixar_fontes.ps1
 ```
 
-O script é idempotente (`IF NOT EXISTS` / `CREATE OR REPLACE`): pode ser executado em um banco que já tenha as tabelas sem causar erro nem apagar dados.
+**3. Tratamento**
+
+```powershell
+python -m pip install -r requirements.txt
+python scripts\preparar_base.py
+```
+
+**4. Carga no banco** (cria o schema de `sql/schema.sql`, se não existir, e insere os dados)
+
+```powershell
+python scripts\carregar_postgres.py
+```
+
+Saída esperada: `dim_regiao=5; dim_uf=27; fato_credito_mei_anual=162; com_dado_bcb=162`. A carga é idempotente (`IF NOT EXISTS` e `ON CONFLICT ... DO UPDATE`): pode ser executada várias vezes sem duplicar dados.
+
+**5. Validação**
+
+```powershell
+python scripts\validar_banco.py
+```
+
+Executa as consultas de [`sql/consultas_validacao.sql`](sql/consultas_validacao.sql): contagens por tabela, cobertura por ano, indicadores por região e contagens indisponíveis.
+
+### Teste completo em um comando
+
+Guia detalhado, com a saída esperada de cada etapa: [`docs/PASSO_A_PASSO.md`](docs/PASSO_A_PASSO.md).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\testar_pipeline.ps1            # usa os CSVs já tratados
+powershell -ExecutionPolicy Bypass -File scripts\testar_pipeline.ps1 -Completo  # baixa as fontes e refaz tudo
+```
+
+O script verifica o Python, instala as dependências, lê o `.env`, executa tratamento (no modo `-Completo`), carga, validação e `terraform validate`/`plan` (somente leitura), mostrando cada etapa numerada.
 
 
 ## 8. Estrutura do repositório
@@ -329,16 +388,26 @@ O script é idempotente (`IF NOT EXISTS` / `CREATE OR REPLACE`): pode ser execut
 ├── .env.example              Modelo das variáveis de ambiente
 ├── .env (NÃO SOBE PARA O REPOSITORIO POR QUESTÕES DE SEGURANÇA)
 ├── data/
-│   ├── original/             (a completar @TauanGramacho) Base original ou links das fontes
-│   └── tratada/              Base tratada, um CSV por tabela
-├── etl/                      (a completar @TauanGramacho) Código de tratamento e carga
+│   ├── bruta/                Fontes oficiais baixadas (não versionado, ~1 GB)
+│   └── tratada/              Base tratada (um CSV por tabela) e metadata.json
+├── docs/
+│   └── PASSO_A_PASSO.md      Guia para rodar e testar a pipeline
+├── requirements.txt          Dependências Python
+├── scripts/
+│   ├── baixar_fontes.ps1     Download das fontes do BCB e do IBGE
+│   ├── preparar_base.py      Tratamento: filtros, conversões e agregação
+│   ├── carregar_postgres.py  Criação do schema e carga idempotente
+│   ├── validar_banco.py      Executa as consultas de validação
+│   └── testar_pipeline.ps1   Teste ponta a ponta da pipeline
 ├── sql/
-│   └── schema.sql            Criação de tabelas, chaves, índice e view
+│   ├── schema.sql            Criação de tabelas, chaves, índice e view
+│   └── consultas_validacao.sql  Consultas de conferência da carga
 └── infra/                    Terraform da infraestrutura na Aiven
     ├── versions.tf
     ├── providers.tf
     ├── variables.tf
     ├── main.tf
     ├── outputs.tf
+    ├── .terraform.lock.hcl   Versão fixada do provider
     └── terraform.tfvars.example
 ```

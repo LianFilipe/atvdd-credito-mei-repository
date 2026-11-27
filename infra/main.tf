@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------
-# Banco PostgreSQL gerenciado na Aiven (Free Tier)
+# Banco PostgreSQL gerenciado na Aiven (Developer tier)
 #
 # O serviço foi criado inicialmente pelo console da Aiven. O bloco
 # "import" abaixo associa esse serviço existente ao código, sem

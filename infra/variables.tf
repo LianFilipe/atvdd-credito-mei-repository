@@ -23,7 +23,7 @@ variable "cloud_name" {
 }
 
 variable "plan" {
-  description = "Plano do serviço (Free Tier)."
+  description = "Plano do serviço na Aiven (Developer tier). Confirmar o nome exato com terraform plan."
   type        = string
-  default     = "free-1-1gb"
+  default     = "developer-1"
 }

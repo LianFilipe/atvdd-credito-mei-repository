@@ -1,0 +1,59 @@
+{
+  "data_referencia_da_extracao": "2026-10-05",
+  "periodo": [
+    2020,
+    2025
+  ],
+  "granularidade": "uma linha por UF e ano; crédito referente a 31 de dezembro",
+  "recorte_bcb": {
+    "cliente": "PF",
+    "natureza_ocupacao": "MEI",
+    "submodalidade": "Microcrédito",
+    "filtro_temporal": "arquivo de dezembro de cada ano, 2020-2025",
+    "linhas_fonte_agregadas_por_uf_ano": {
+      "2020": 814,
+      "2021": 815,
+      "2022": 861,
+      "2023": 772,
+      "2024": 725,
+      "2025": 646
+    },
+    "linhas_uf_ano_com_dado_bcb": 162
+  },
+  "quantidades_preparadas": {
+    "dim_regiao": 5,
+    "dim_uf": 27,
+    "fato_credito_mei_anual": 162,
+    "fato_com_dado_bcb": 162,
+    "fato_sem_linha_bcb": 0,
+    "fato_com_contagem_de_operacoes_indisponivel": 162
+  },
+  "fontes": {
+    "bcb_scr_data_v2": {
+      "url_base": "https://www.bcb.gov.br/pda/desig/scrdata_{ANO}.zip",
+      "sha256_dos_arquivos": {
+        "scrdata_2020.zip": "2b1b4162c4961052d3397f4dd0cc6fd7d0894acbc1a91ceda2b8b42d0e229d9a",
+        "scrdata_2021.zip": "2c15f07b8b2dd772b5a1b5e37272c4da7a3d0130127c43836d28869a3e534132",
+        "scrdata_2022.zip": "530dbca38199feb0c8623b11452d732b37f1e63fba42b4d3a25299268bd0a354",
+        "scrdata_2023.zip": "015cffedbb80575b9e105b62966c221693dc55cad55e87fa793b5616701cc160",
+        "scrdata_2024.zip": "962c6aaf6cf7d4758344b033f8623dc3df0795fe6379db34bb7d883ac86a3e45",
+        "scrdata_2025.zip": "b6c4e3a02bf3698e572024f538287aea25a9844f5f9acb8800ee40f6d64dd25e"
+      }
+    },
+    "ibge_projecoes_revisao_2024": {
+      "url": "https://ftp.ibge.gov.br/Projecao_da_Populacao/Projecao_da_Populacao_2024/projecoes_2024_tab1_idade_simples.xlsx",
+      "sha256": "6e5c3d21a2e8ff50badd7be2785e1664b41a43277543be541641b0cd802c3205",
+      "tratamento": "soma das idades para sexo Ambos por UF e ano"
+    }
+  },
+  "decisoes": [
+    "Valores financeiros do BCB com vírgula decimal convertidos para NUMERIC com ponto decimal.",
+    "Contagens de operações negativas ou vazias convertidas para NULL e sinalizadas.",
+    "Ausência de linha do BCB mantida como dado indisponível; não convertida para zero.",
+    "Indicadores por habitante e percentual de inadimplência calculados na view SQL."
+  ],
+  "limites_de_interpretacao": [
+    "A carteira representa saldo em 31 de dezembro, não número de clientes nem contratos novos no ano.",
+    "Credito por habitante usa a população total da UF, não o total de MEIs."
+  ]
+}

@@ -19,6 +19,9 @@ override.tf.json
 .terraformrc
 terraform.rc
 
+# --- Dados brutos (~1 GB, baixados por scripts/baixar_fontes.ps1) ---
+data/bruta/
+
 # --- Python ---
 __pycache__/
 *.pyc
