@@ -474,6 +474,197 @@ function SocialConteudo({ social }) {
 }
 
 // ---------------------------------------------------------------------
+// Aba 4: Análise social (ODS 5 e ODS 18)
+// ---------------------------------------------------------------------
+// Taxa de um grupo a partir das contagens (soma das UFs): informais/ocupados ou desocupados/força
+const taxaGrupo = (ls, num_, den) => {
+  const validas = ls.filter((l) => num(l[num_]) !== null && num(l[den]) !== null);
+  const d = sum(validas, (l) => num(l[den]));
+  return d ? (100 * sum(validas, (l) => num(l[num_]))) / d : null;
+};
+const infl = (ls, g) => taxaGrupo(ls, `informais_mil_${g}`, `ocupados_mil_${g}`);
+const deso = (ls, g) => taxaGrupo(ls, `desocupados_mil_${g}`, `forca_mil_${g}`);
+
+// Dispersão por UF com correlação e linha de tendência
+function DispersaoUF({ linhas, x, y, nomeX, nomeY, altura = 320 }) {
+  const pontos = linhas.filter((l) => x(l) !== null && num(l[y]) !== null && !Number.isNaN(x(l)));
+  const xs = pontos.map(x), ys = pontos.map((l) => num(l[y]));
+  const r = pearson(xs, ys), rho = spearman(xs, ys);
+  const config = useMemo(() => {
+    const { a, b } = regressao(xs, ys);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    return {
+      type: "scatter",
+      data: {
+        datasets: [
+          ...REGIOES.map((reg) => ({
+            label: reg, backgroundColor: COR_REGIAO[reg], pointRadius: 6, pointHoverRadius: 8,
+            data: pontos.filter((l) => l.regiao === reg).map((l) => ({ x: x(l), y: num(l[y]), uf: l.nome_uf })),
+          })),
+          { type: "line", label: "Tendência", data: [{ x: minX, y: a + b * minX }, { x: maxX, y: a + b * maxX }],
+            borderColor: "#5d6676", borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 },
+        ],
+      },
+      options: {
+        scales: { x: { title: { display: true, text: nomeX } }, y: { title: { display: true, text: nomeY } } },
+        plugins: { tooltip: { callbacks: { label: (c) => (c.raw.uf ? `${c.raw.uf}: ${fmt(c.raw.x, 1)} | ${fmt(c.raw.y, 2)}` : "") } } },
+      },
+    };
+  }, [linhas, nomeX, nomeY]);
+  return (
+    <>
+      <ChartBox config={config} height={altura} />
+      <p className="hint" style={{ margin: "8px 0 0" }}>
+        Pearson r = <b>{fmt(r, 2)}</b> · Spearman ρ = <b>{fmt(rho, 2)}</b> · {pontos.length} UFs → {interpretar(r)}
+        {r !== null && rho !== null && Math.abs(r - rho) > 0.25 ? " (puxada por poucos estados extremos)" : ""}.
+      </p>
+    </>
+  );
+}
+
+function OdsTab({ ods, onRun }) {
+  if (!ods.disponivel || !ods.linhas.length) {
+    return (
+      <div className="card empty">
+        <h2>Indicadores das ODS 5 e 18 ainda não carregados</h2>
+        <p>Execute o passo <b>“Indicadores ODS 5 e 18”</b>: ele baixa do IBGE (PNAD Contínua) a informalidade e a desocupação por sexo e por cor ou raça em cada UF.</p>
+        <button className="btn primary" onClick={onRun}>Ir para a aba Pipeline</button>
+      </div>
+    );
+  }
+  return <OdsConteudo linhas={ods.linhas} />;
+}
+
+function OdsConteudo({ linhas }) {
+  const anos = useMemo(() => [...new Set(linhas.map((l) => l.ano))].sort(), [linhas]);
+  const [ano, setAno] = useState(null);
+  const anoSel = ano || anos[anos.length - 1];
+  const doAno = linhas.filter((l) => l.ano === anoSel);
+  const porAno = (a) => linhas.filter((l) => l.ano === a);
+  const porRegiao = (r) => doAno.filter((l) => l.regiao === r);
+  const tri = doAno[0] ? doAno[0].trimestre_referencia : "";
+
+  // Brasil no ano (soma das UFs)
+  const carteira = sum(doAno, (l) => num(l.carteira_ativa));
+  const informais = sum(doAno, (l) => num(l.informais_mil_total)) * 1000;
+  const infTot = infl(doAno, "total"), infM = infl(doAno, "mulheres"), infH = infl(doAno, "homens");
+  const infB = infl(doAno, "branca"), infPP = infl(doAno, "preta_parda");
+  const desM = deso(doAno, "mulheres"), desH = deso(doAno, "homens"), desB = deso(doAno, "branca"), desPP = deso(doAno, "preta_parda");
+  const pctMulInf = (100 * sum(doAno, (l) => num(l.informais_mil_mulheres))) / sum(doAno, (l) => num(l.informais_mil_total));
+  const pctPPInf = (100 * sum(doAno, (l) => num(l.informais_mil_preta_parda))) / sum(doAno, (l) => num(l.informais_mil_total));
+  const pctPPPop = (100 * sum(doAno, (l) => num(l.populacao_mil_preta_parda))) / sum(doAno, (l) => num(l.populacao_mil_total));
+  const rankingInformal = [...doAno].filter((l) => num(l.credito_por_informal) !== null)
+    .sort((a, b) => num(b.credito_por_informal) - num(a.credito_por_informal));
+
+  const graficos = useMemo(() => {
+    const linhaTempo = (series) => ({
+      type: "line",
+      data: { labels: anos, datasets: series.map(([rotulo, f, cor, tracejado]) => ({
+        label: rotulo, data: anos.map((a) => f(porAno(a))), borderColor: cor, backgroundColor: cor, tension: 0.3, borderDash: tracejado ? [6, 4] : [] })) },
+      options: { scales: { y: { title: { display: true, text: "%" } } } },
+    });
+    const barrasRegiao = (series) => ({
+      type: "bar",
+      data: { labels: REGIOES, datasets: series.map(([rotulo, f, cor]) => ({ label: rotulo, data: REGIOES.map((r) => f(porRegiao(r))), backgroundColor: cor })) },
+      options: { scales: { y: { title: { display: true, text: "% dos ocupados na informalidade" } } } },
+    });
+    return {
+      ranking: {
+        type: "bar",
+        data: { labels: rankingInformal.map((l) => l.uf), datasets: [{ label: "Microcrédito por trabalhador informal (R$)", data: rankingInformal.map((l) => num(l.credito_por_informal)), backgroundColor: rankingInformal.map((l) => COR_REGIAO[l.regiao]) }] },
+        options: { plugins: { legend: { display: false } } },
+      },
+      generoRegiao: barrasRegiao([["Mulheres", (ls) => infl(ls, "mulheres"), "#b0418f"], ["Homens", (ls) => infl(ls, "homens"), "#3a5a80"]]),
+      generoTempo: linhaTempo([
+        ["Informalidade – mulheres", (ls) => infl(ls, "mulheres"), "#b0418f"], ["Informalidade – homens", (ls) => infl(ls, "homens"), "#3a5a80"],
+        ["Desocupação – mulheres", (ls) => deso(ls, "mulheres"), "#b0418f", true], ["Desocupação – homens", (ls) => deso(ls, "homens"), "#3a5a80", true]]),
+      racaRegiao: barrasRegiao([["Pretos ou pardos", (ls) => infl(ls, "preta_parda"), "#8a5a2b"], ["Brancos", (ls) => infl(ls, "branca"), "#c9b79c"]]),
+      racaTempo: linhaTempo([
+        ["Informalidade – pretos ou pardos", (ls) => infl(ls, "preta_parda"), "#8a5a2b"], ["Informalidade – brancos", (ls) => infl(ls, "branca"), "#b39b74"],
+        ["Desocupação – pretos ou pardos", (ls) => deso(ls, "preta_parda"), "#8a5a2b", true], ["Desocupação – brancos", (ls) => deso(ls, "branca"), "#b39b74", true]]),
+    };
+  }, [linhas, anoSel]);
+
+  const kpi = (rotulo, valor, detalhe) => (
+    <div className="card kpi"><div className="label">{rotulo}</div><div className="value">{valor}</div><div className="delta">{detalhe}</div></div>
+  );
+  const gapGenero = (l) => num(l.taxa_informalidade_mulheres) - num(l.taxa_informalidade_homens);
+  const gapRaca = (l) => num(l.taxa_informalidade_preta_parda) - num(l.taxa_informalidade_branca);
+
+  return (
+    <>
+      <div className="controls" style={{ marginBottom: 14 }}>
+        <label>Ano<select value={anoSel} onChange={(e) => setAno(Number(e.target.value))}>{anos.map((a) => <option key={a}>{a}</option>)}</select></label>
+        <p className="hint" style={{ margin: 0 }}>Mercado de trabalho: IBGE, PNAD Contínua, {tri} · Crédito: BCB SCR.data, 31/12/{anoSel}</p>
+      </div>
+
+      <div className="note" style={{ marginBottom: 14 }}>
+        <b>Como ler esta aba.</b> A <b>taxa de informalidade</b> é a chance de uma pessoa ocupada estar sem carteira ou trabalhando por conta própria sem CNPJ, que é o
+        público potencial do MEI e do microcrédito. Não existe dado público de quem pegou o microcrédito por sexo ou cor ou raça: as comparações são <b>entre estados</b>
+        e não entre pessoas (risco de falácia ecológica).
+      </div>
+
+      <div className="section-title">Microcrédito e informalidade</div>
+      <div className="grid g5">
+        {kpi(`Informalidade (Brasil, ${anoSel})`, fmtPct(infTot), "dos ocupados")}
+        {kpi("Trabalhadores informais", `${fmt(informais / 1e6, 1)} mi`, "público potencial")}
+        {kpi("Microcrédito por informal", `R$ ${fmt(carteira / informais, 2)}`, "carteira MEI ÷ informais")}
+        {kpi("Maior crédito por informal", rankingInformal[0] ? rankingInformal[0].uf : "–", rankingInformal[0] ? `R$ ${fmt(num(rankingInformal[0].credito_por_informal), 2)}` : "")}
+        {kpi("Menor crédito por informal", rankingInformal.length ? rankingInformal[rankingInformal.length - 1].uf : "–", rankingInformal.length ? `R$ ${fmt(num(rankingInformal[rankingInformal.length - 1].credito_por_informal), 2)}` : "")}
+      </div>
+      <div className="grid g2" style={{ marginTop: 14 }}>
+        <div className="card"><h2>Informalidade × microcrédito por habitante</h2><p className="hint">Estados com mais informalidade recebem mais ou menos microcrédito?</p>
+          <DispersaoUF linhas={doAno} x={(l) => num(l.taxa_informalidade_total)} y="credito_por_habitante" nomeX="Taxa de informalidade (%)" nomeY="Microcrédito por habitante (R$)" /></div>
+        <div className="card"><h2>Microcrédito por trabalhador informal ({anoSel})</h2><p className="hint">Quanto da carteira chega, em média, a cada trabalhador informal do estado.</p>
+          <ChartBox config={graficos.ranking} height={348} /></div>
+      </div>
+
+      <div className="section-title">ODS 5 · Igualdade de gênero</div>
+      <div className="grid g5">
+        {kpi("Informalidade – mulheres", fmtPct(infM), `homens: ${fmtPct(infH)}`)}
+        {kpi("Razão mulheres ÷ homens", fmt(infM / infH, 2), "chance relativa de informalidade")}
+        {kpi("Desocupação – mulheres", fmtPct(desM), `homens: ${fmtPct(desH)}`)}
+        {kpi("Mulheres entre os informais", fmtPct(pctMulInf, 0), "do público potencial")}
+        {kpi("Diferença (p.p.)", fmt(infM - infH, 1), "informalidade M − H")}
+      </div>
+      <div className="grid g3" style={{ marginTop: 14 }}>
+        <div className="card"><h2>Informalidade por sexo e região ({anoSel})</h2><ChartBox config={graficos.generoRegiao} /></div>
+        <div className="card"><h2>Evolução no Brasil</h2><p className="hint">Linha cheia: informalidade · tracejada: desocupação.</p><ChartBox config={graficos.generoTempo} height={278} /></div>
+        <div className="card"><h2>Desigualdade de gênero × microcrédito</h2>
+          <DispersaoUF linhas={doAno} x={gapGenero} y="credito_por_habitante" nomeX="Informalidade mulheres − homens (p.p.)" nomeY="Microcrédito por habitante (R$)" altura={278} /></div>
+      </div>
+
+      <div className="section-title">ODS 18 · Igualdade étnico-racial</div>
+      <div className="grid g5">
+        {kpi("Informalidade – pretos ou pardos", fmtPct(infPP), `brancos: ${fmtPct(infB)}`)}
+        {kpi("Razão pretos/pardos ÷ brancos", fmt(infPP / infB, 2), "chance relativa de informalidade")}
+        {kpi("Desocupação – pretos ou pardos", fmtPct(desPP), `brancos: ${fmtPct(desB)}`)}
+        {kpi("Pretos/pardos entre os informais", fmtPct(pctPPInf, 0), `na população: ${fmtPct(pctPPPop, 0)}`)}
+        {kpi("Diferença (p.p.)", fmt(infPP - infB, 1), "informalidade PP − brancos")}
+      </div>
+      <div className="grid g2" style={{ marginTop: 14 }}>
+        <div className="card"><h2>Informalidade por cor ou raça e região ({anoSel})</h2><ChartBox config={graficos.racaRegiao} /></div>
+        <div className="card"><h2>Evolução no Brasil</h2><p className="hint">Linha cheia: informalidade · tracejada: desocupação.</p><ChartBox config={graficos.racaTempo} /></div>
+        <div className="card"><h2>% de pretos e pardos na população × microcrédito</h2>
+          <DispersaoUF linhas={doAno} x={(l) => num(l.pct_preta_parda_populacao)} y="credito_por_habitante" nomeX="Pretos ou pardos na população (%)" nomeY="Microcrédito por habitante (R$)" /></div>
+        <div className="card"><h2>Desigualdade racial × microcrédito</h2>
+          <DispersaoUF linhas={doAno} x={gapRaca} y="credito_por_habitante" nomeX="Informalidade pretos/pardos − brancos (p.p.)" nomeY="Microcrédito por habitante (R$)" /></div>
+      </div>
+
+      <div className="card" style={{ marginTop: 14 }}>
+        <h2>Leitura ({anoSel})</h2>
+        <ul className="insights">
+          <li><b>ODS 5:</b> uma mulher ocupada tem {fmt(infM / infH, 2)} vez a chance de um homem de estar na informalidade ({fmtPct(infM)} contra {fmtPct(infH)}); as mulheres são {fmtPct(pctMulInf, 0)} do público potencial do microcrédito.</li>
+          <li><b>ODS 18:</b> pretos ou pardos ocupados têm {fmt(infPP / infB, 2)} vez a chance de brancos de estar na informalidade ({fmtPct(infPP)} contra {fmtPct(infB)}) e são {fmtPct(pctPPInf, 0)} dos informais, acima do seu peso na população ({fmtPct(pctPPPop, 0)}).</li>
+          <li><b>Microcrédito:</b> em média, a carteira MEI equivale a R$ {fmt(carteira / informais, 2)} por trabalhador informal no Brasil, com grande variação entre estados (de {rankingInformal.length ? rankingInformal[rankingInformal.length - 1].uf : "–"} a {rankingInformal[0] ? rankingInformal[0].uf : "–"}).</li>
+          <li><b>Cuidado:</b> as correlações acima comparam 27 estados; elas mostram se o microcrédito acompanha onde a informalidade e a desigualdade são maiores, mas não dizem se mulheres ou pessoas negras acessam mais ou menos crédito.</li>
+        </ul>
+      </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------
 function App() {
@@ -481,6 +672,7 @@ function App() {
   const [status, setStatus] = useState(null);
   const [credito, setCredito] = useState([]);
   const [social, setSocial] = useState({ disponivel: false, linhas: [] });
+  const [ods, setOds] = useState({ disponivel: false, linhas: [] });
   const [erroDados, setErroDados] = useState("");
 
   const atualizar = useCallback(async () => {
@@ -492,6 +684,8 @@ function App() {
         setCredito(comAno(await api("/api/dados/credito")));
         const soc = await api("/api/dados/social");
         setSocial({ ...soc, linhas: comAno(soc.linhas) });
+        const od = await api("/api/dados/ods");
+        setOds({ ...od, linhas: comAno(od.linhas) });
         setErroDados("");
       } else {
         setErroDados(st.erro_banco || "Tabelas ainda não existem no banco.");
@@ -516,6 +710,7 @@ function App() {
               <div className="badges">
                 {badge(status.banco, "Banco")}
                 {badge(status.social, "Indicadores sociais")}
+                {badge(status.ods, "ODS 5 e 18")}
                 {badge(status.terraform, "Terraform")}
                 {badge(status.token, "Token Aiven")}
                 {badge(status.ia, "IA")}
@@ -523,7 +718,7 @@ function App() {
             )}
           </div>
           <nav>
-            {[["pipeline", "Pipeline"], ["analise", "Análise do crédito"], ["social", "Indicadores sociais"]].map(([id, nome]) => (
+            {[["pipeline", "Pipeline"], ["analise", "Análise do crédito"], ["social", "Indicadores sociais"], ["ods", "Análise social (ODS 5 e 18)"]].map(([id, nome]) => (
               <button key={id} className={aba === id ? "active" : ""} onClick={() => setAba(id)}>{nome}</button>
             ))}
           </nav>
@@ -531,9 +726,11 @@ function App() {
       </header>
       <main className="wrap">
         {erroDados && aba !== "pipeline" && <div className="note" style={{ marginBottom: 14 }}>Não foi possível ler o banco: {erroDados}</div>}
-        {aba === "pipeline" && <PipelineTab onFinish={atualizar} />}
+        {/* a aba Pipeline fica sempre montada (só escondida) para não perder o log e o status ao trocar de aba */}
+        <div style={{ display: aba === "pipeline" ? "block" : "none" }}><PipelineTab onFinish={atualizar} /></div>
         {aba === "analise" && <AnaliseTab credito={credito} />}
         {aba === "social" && <SocialTab social={social} onRun={() => setAba("pipeline")} />}
+        {aba === "ods" && <OdsTab ods={ods} onRun={() => setAba("pipeline")} />}
       </main>
     </>
   );

@@ -19,6 +19,7 @@
 7. [Execução](#7-execução)
 8. [Estrutura do repositório](#8-estrutura-do-repositório)
 9. [Dashboard](#9-dashboard)
+10. [Análise social: ODS 5 e ODS 18](#10-análise-social-ods-5-e-ods-18)
 
 ---
 
@@ -41,6 +42,8 @@ View analítica com indicadores         → vw_credito_mei_indicadores
 Validação da carga                     → sql/consultas_validacao.sql (scripts/validar_banco.py)
         ↓
 Indicadores sociais (IBGE sexo/idade)  → scripts/preparar_indicadores_sociais.py
+        ↓
+Indicadores ODS 5 e 18 (PNAD Contínua) → scripts/preparar_indicadores_ods.py
         ↓
 Dashboard (execução + análise)         → dashboard/
 ```
@@ -426,11 +429,13 @@ O script verifica o Python, instala as dependências, lê o `.env`, executa trat
 │   ├── preparar_base.py      Tratamento: filtros, conversões e agregação
 │   ├── carregar_postgres.py  Criação do schema e carga idempotente
 │   ├── preparar_indicadores_sociais.py  Indicadores por sexo e idade (IBGE)
+│   ├── preparar_indicadores_ods.py      Informalidade por sexo e cor ou raça (PNAD Contínua)
 │   ├── validar_banco.py      Executa as consultas de validação
 │   └── testar_pipeline.ps1   Teste ponta a ponta da pipeline
 ├── sql/
 │   ├── schema.sql            Criação de tabelas, chaves, índice e view
 │   ├── schema_indicadores_sociais.sql  Tabela e view de indicadores sociais
+│   ├── schema_ods.sql        Tabela e view de mercado de trabalho (ODS 5 e 18)
 │   └── consultas_validacao.sql  Consultas de conferência da carga
 └── infra/                    Terraform da infraestrutura na Aiven
     ├── versions.tf
@@ -458,6 +463,7 @@ O navegador abre em `http://127.0.0.1:8050` (é preciso internet para carregar R
 |---|---|
 | **Pipeline** | Um botão por passo (baixar, tratar, carregar, indicadores sociais, validar, Terraform), botão **Executar todos** e a saída dos scripts em tempo real |
 | **Análise do crédito** | Indicadores do ano, leitura rápida dos resultados (automática ou por IA), evolução nacional, carteira × população por região, crédito por habitante e inadimplência por região, ranking das UFs |
+| **Análise social (ODS 5 e 18)** | Microcrédito × informalidade (dispersão e microcrédito por trabalhador informal); ODS 5: informalidade e desocupação de mulheres × homens por região e no tempo; ODS 18: pretos ou pardos × brancos; correlações entre desigualdade e microcrédito por UF |
 | **Indicadores sociais** | Dispersão entre um indicador social (% mulheres, % idosos, % jovens, dependência, envelhecimento) e o crédito ou a inadimplência, com correlação de Pearson e Spearman, matriz de correlação e perfil por região |
 
 ### Leitura rápida por IA (opcional)
@@ -467,4 +473,36 @@ Na aba **Análise do crédito**, o botão **Analisar com IA** envia um **resumo 
 - A chamada é feita pelo `server.py` (a chave nunca vai para o navegador) a qualquer API compatível com o formato OpenAI (`/chat/completions`).
 - Configuração no `.env`: `AI_API_KEY`, `AI_BASE_URL` e `AI_MODEL`. Padrão: **Groq** com `openai/gpt-oss-120b` (plano gratuito). Alternativa: **OpenRouter** com `deepseek/deepseek-v4-flash:free`.
 - O prompt instrui o modelo a usar só os números enviados e a lembrar que correlação não é causalidade; mesmo assim, o texto deve ser conferido com os gráficos.
+
+---
+
+## 10. Análise social: ODS 5 e ODS 18
+
+Relaciona o microcrédito MEI com a **informalidade** no mercado de trabalho, aberta por **sexo** (ODS 5, igualdade de gênero) e por **cor ou raça** (ODS 18, igualdade étnico-racial, objetivo voluntário adotado pelo Brasil).
+
+### Fonte
+
+IBGE, **PNAD Contínua trimestral**, via API pública do SIDRA, por UF, no **4º trimestre** de 2020 a 2025 (mesma data-base de 31/12 da carteira de crédito):
+
+| Tabela SIDRA | Conteúdo | Uso |
+|---|---|---|
+| [4093](https://sidra.ibge.gov.br/tabela/4093) | Força de trabalho, ocupados, desocupados e informais, por sexo | ODS 5 |
+| [6402](https://sidra.ibge.gov.br/tabela/6402) | As mesmas contagens, por cor ou raça | ODS 18 |
+| [6403](https://sidra.ibge.gov.br/tabela/6403) | População por cor ou raça | % de pretos e pardos na população |
+
+O script `scripts/preparar_indicadores_ods.py` encontra as variáveis e categorias pelo nome nos metadados da API (`--diagnostico` mostra o que foi encontrado), soma **pretos + pardos** a partir das contagens, **recalcula as taxas** e confere a taxa de informalidade total com a publicada pelo IBGE em cada UF. Resultado em `data/tratada/indicadores_ods_uf_ano.csv` e no banco:
+
+| Objeto | Conteúdo |
+|---|---|
+| `fato_trabalho_ods_uf_anual` (162 registros) | Contagens em mil pessoas (força de trabalho, ocupados, desocupados, informais) para total, homens, mulheres, brancos e pretos ou pardos, e população total e preta ou parda |
+| `vw_ods_credito` (view) | Junta o crédito por UF/ano com as taxas de informalidade e desocupação de cada grupo, `pct_mulheres_entre_informais`, `pct_preta_parda_entre_informais`, `pct_preta_parda_populacao` e `credito_por_informal` (carteira ÷ trabalhadores informais) |
+
+### Por que informalidade
+
+Para o IBGE, são informais os empregados sem carteira, os trabalhadores domésticos sem carteira, os empregadores e trabalhadores por conta própria **sem CNPJ** e os trabalhadores familiares auxiliares. O trabalhador por conta própria sem CNPJ é o público potencial do MEI e do microcrédito; a taxa de informalidade de um grupo é a **chance** de uma pessoa ocupada desse grupo estar nessa situação.
+
+### Limites
+
+- Não há dado público do sexo ou da cor ou raça de quem tomou o microcrédito. As correlações comparam **27 estados** e não permitem concluir que mulheres ou pessoas negras acessam mais ou menos crédito (falácia ecológica).
+- A PNAD Contínua é amostral; grupos pequenos em UFs pequenas têm maior margem de erro.
 

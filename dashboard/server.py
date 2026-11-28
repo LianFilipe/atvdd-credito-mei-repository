@@ -84,6 +84,13 @@ STEPS = [
         "comandos": [[PY, "scripts/preparar_indicadores_sociais.py"]],
     },
     {
+        "id": "ods",
+        "titulo": "Indicadores ODS 5 e 18",
+        "descricao": "Baixa do IBGE (PNAD Contínua) informalidade e desocupação por sexo e cor ou raça em cada UF e grava no banco.",
+        "lento": False,
+        "comandos": [[PY, "scripts/preparar_indicadores_ods.py"]],
+    },
+    {
         "id": "validar",
         "titulo": "Validar a carga",
         "descricao": "Executa as consultas de conferência: contagens, cobertura por ano e indicadores por região.",
@@ -206,6 +213,8 @@ AI_PROMPT = (
     "microcrédito a MEI (pessoa física) por UF, saldo da carteira em 31/12, fonte BCB SCR.data, "
     "e população do IBGE. Regras: use SOMENTE os números fornecidos, sem inventar dados; "
     "cite valores concretos; destaque padrões regionais, evolução no tempo e inadimplência; "
+    "se houver dados de mercado de trabalho, relacione-os às ODS 5 (igualdade de gênero) e 18 (igualdade "
+    "étnico-racial), lembrando que não há dado de crédito por sexo ou cor ou raça do tomador; "
     "se houver correlações com indicadores sociais, interprete-as lembrando que correlação não é "
     "causalidade e que n = 27 UFs; termine com um tópico de limitação ou cuidado na interpretação. "
     "Não use títulos nem tabelas."
@@ -274,6 +283,25 @@ def resumo_para_ia(ano: int) -> dict:
             ind: {m: _pearson([float(l[ind]) for l in social], [float(l[m]) for l in social])
                   for m in ("credito_por_habitante", "taxa_inadimplencia_percentual")}
             for ind in indicadores
+        }
+    if table_exists("vw_ods_credito"):
+        ods = query(f"SELECT * FROM vw_ods_credito WHERE ano = {int(ano)}")
+
+        def taxa(numerador, denominador):
+            pares = [(l[numerador], l[denominador]) for l in ods if l[numerador] is not None and l[denominador] is not None]
+            den = sum(float(d) for _, d in pares)
+            return round(100 * sum(float(n) for n, _ in pares) / den, 1) if den else None
+
+        resumo["mercado_de_trabalho_PNAD_4o_trimestre_Brasil"] = {
+            "informalidade_%": {g: taxa(f"informais_mil_{g}", f"ocupados_mil_{g}")
+                                for g in ("total", "mulheres", "homens", "branca", "preta_parda")},
+            "desocupacao_%": {g: taxa(f"desocupados_mil_{g}", f"forca_mil_{g}")
+                              for g in ("mulheres", "homens", "branca", "preta_parda")},
+            "correlacao_pearson_entre_UFs_com_credito_por_habitante": {
+                ind: _pearson([float(l[ind]) for l in ods if l[ind] is not None],
+                              [float(l["credito_por_habitante"]) for l in ods if l[ind] is not None])
+                for ind in ("taxa_informalidade_total", "pct_preta_parda_populacao")
+            },
         }
     return resumo
 
@@ -351,6 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     status["banco"] = table_exists("vw_credito_mei_indicadores")
                     status["social"] = status["banco"] and table_exists("vw_credito_social")
+                    status["ods"] = status["banco"] and table_exists("vw_ods_credito")
                 except Exception as error:
                     status["erro_banco"] = str(error).splitlines()[0]
                 return self.send_json(status)
@@ -359,6 +388,10 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT codigo_uf, uf, nome_uf, regiao, ano, carteira_ativa, carteira_inadimplencia, "
                     "ativo_problematico, populacao_ibge, credito_por_habitante, taxa_inadimplencia_percentual "
                     "FROM vw_credito_mei_indicadores ORDER BY ano, uf"))
+            if path == "/api/dados/ods":
+                if not table_exists("vw_ods_credito"):
+                    return self.send_json({"disponivel": False, "linhas": []})
+                return self.send_json({"disponivel": True, "linhas": query("SELECT * FROM vw_ods_credito ORDER BY ano, uf")})
             if path == "/api/dados/social":
                 if not table_exists("vw_credito_social"):
                     return self.send_json({"disponivel": False, "linhas": []})

@@ -210,3 +210,24 @@ Se aparecer “Não foi possível ler o banco”, confira o `PGPASSWORD` no `.en
 Se aparecer “IA indisponível: ...”, a mensagem diz o motivo (chave inválida, limite gratuito atingido,
 modelo indisponível) e o dashboard continua com a leitura automática. Não precisa reiniciar o servidor
 depois de editar o `.env`.
+
+---
+
+## Passo 8. Análise social (ODS 5 e 18)
+
+1. No dashboard, aba **Pipeline**, clique em **Executar** no passo **Indicadores ODS 5 e 18**.
+   Ele baixa sozinho os dados do IBGE (precisa de internet; leva alguns segundos). A saída mostra
+   as variáveis encontradas, a conferência com a taxa publicada pelo IBGE e um resumo do Brasil por ano:
+   ```
+   Conferência: taxa de informalidade recalculada confere com a publicada pelo IBGE.
+   Brasil 2024 (2024T4): informalidade total ...% | mulheres ...% | homens ...% | brancos ...% | pretos ou pardos ...%
+   ...
+   fato_trabalho_ods_uf_anual=162; vw_ods_credito=162
+   ```
+2. O selo **ODS 5 e 18** fica verde. Abra a aba **Análise social (ODS 5 e 18)** e escolha o ano.
+
+Se der erro ao acessar o IBGE, rode no terminal para ver o que a API retornou:
+```cmd
+python scripts\preparar_indicadores_ods.py --diagnostico
+```
+e me mande a saída.
